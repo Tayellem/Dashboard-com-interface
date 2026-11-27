@@ -145,8 +145,8 @@ def aba_upload():
 2. **Segmente as árvores** (copas) em cada imagem e corrija o resultado, se necessário.
 3. **Exporte um arquivo .gpkg por ano** (uma imagem = um arquivo), só com polígonos.
 4. A coluna **ID** deve ter números inteiros, com a **mesma numeração para a mesma árvore** em todos os anos.
-5. Para calcular a **biomassa**, preencha a coluna **altura** (em metros) pelo menos no arquivo do ano mais recente.
-   A altura é usada para todos os anos.
+5. Para calcular a **biomassa**, preencha a coluna **altura** (em metros) **em todos os arquivos**, com a altura
+   de cada árvore naquele ano. Se faltar em algum ano, o sistema usa a altura mais recente da mesma árvore e avisa.
 6. Opcional: uma coluna **observacao** com ressalvas por árvore (ex.: "possível poda").
 7. Envie os arquivos abaixo e **confirme o ano** de cada um.
 
@@ -235,7 +235,7 @@ def aba_geral():
     for coluna, fig in zip(st.columns(len(graficos)), graficos):
         coluna.plotly_chart(fig, use_container_width=True)
     if bio_ok:
-        st.caption("Biomassa: Jucker et al. (2017), Eq. 7, com a mesma altura de campo em todos os anos.")
+        st.caption("Biomassa: Jucker et al. (2017), Eq. 7, calculada com a altura informada em cada arquivo.")
 
 
 # ============================================================
@@ -361,7 +361,7 @@ def aba_arvores():
     if bio_ok:
         tab = tab.merge(a_fim[["det_id", "biomassa_kg"]], on="det_id", how="left")
     tab = tab.rename(columns={
-        "det_id": "Árvore", "altura_m": "Altura (m)", **{f"ca_{a}": f"Copa {a} (m²)" for a in anos},
+        "det_id": "Árvore", "altura_m": f"Altura {a1} (m)", **{f"ca_{a}": f"Copa {a} (m²)" for a in anos},
         "dCA_m2": "ΔCA (m²)", "V_pct": "V%", "tendencia": "Tendência",
         "biomassa_kg": f"Biomassa {a1} (kg)", "observacao": "Observação"})
     st.dataframe(tab.round(1), use_container_width=True, hide_index=True)
