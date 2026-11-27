@@ -14,23 +14,19 @@ import pandas as pd
 
 MAX_ARQUIVOS = 5
 CRS_GEOGRAFICO = "EPSG:4326"
-CRS_METRICO_FIXO = "EPSG:31980"  # SIRGAS 2000 / UTM zone 20S (Zona Manaus)
+CRS_METRICO_FIXO = "EPSG:31980"
 
-# Bounding box aproximado da região de Manaus-AM para validação de georreferenciamento
-MANAUS_BOUNDS = (-60.35, -3.25, -59.75, -2.80)  # (minx, miny, maxx, maxy)
+MANAUS_BOUNDS = (-60.35, -3.25, -59.75, -2.80)
 
-LIMITE_BASE_M2 = 5.0           # área inicial abaixo disso: V% não confiável (indeterminada)
-TOLERANCIA_PCT = 10.0          # |V%| menor que isso = "estável"
+LIMITE_BASE_M2 = 5.0
+TOLERANCIA_PCT = 10.0
 
 
 def agb_jucker(h, cd):
-    """Biomassa acima do solo (kg), Jucker et al. (2017), Eq. 7, angiospermas.
-    h = altura (m); cd = diâmetro equivalente da copa (m)."""
     return 0.016 * ((h * cd) ** 2.013) * np.exp(0.204 ** 2 / 2)
 
 
 def classificar_tendencia(v_pct, base_m2):
-    """'aumento', 'estável', 'redução' ou 'indeterminada' (base pequena ou sem dado)."""
     if pd.isna(v_pct) or pd.isna(base_m2) or base_m2 < LIMITE_BASE_M2:
         return "indeterminada"
     if v_pct > TOLERANCIA_PCT:
@@ -40,11 +36,8 @@ def classificar_tendencia(v_pct, base_m2):
     return "estável"
 
 
-# ============================================================
-# LEITURA E VALIDAÇÃO DOS ARQUIVOS
-# ============================================================
 class ErroArquivo(Exception):
-    """Problema nos arquivos enviados (a mensagem é mostrada ao usuário)."""
+    """Problema nos arquivos enviados."""
 
 
 COLUNAS_ID = ("id", "det_id")
@@ -53,7 +46,6 @@ COLUNAS_OBS = ("observacao", "observação", "obs")
 
 
 def _achar_coluna(colunas, candidatas):
-    """Procura uma coluna ignorando maiúsculas/minúsculas."""
     mapa = {str(c).lower(): c for c in colunas}
     for nome in candidatas:
         if nome in mapa:
@@ -62,7 +54,6 @@ def _achar_coluna(colunas, candidatas):
 
 
 def _validar_zona_manaus(gdf, nome: str):
-    """Verifica se a geometria está dentro dos limites aproximados de Manaus-AM."""
     minx, miny, maxx, maxy = gdf.total_bounds
     b_minx, b_miny, b_maxx, b_maxy = MANAUS_BOUNDS
     if not (
@@ -73,12 +64,11 @@ def _validar_zona_manaus(gdf, nome: str):
     ):
         raise ErroArquivo(
             f"**{nome}**: as coordenadas geográficas estão fora da zona de Manaus-AM. "
-            "Verifique se o georreferenciamento no QGIS foi feito corretamente em SIRGAS 2000 / UTM 20S (EPSG:31980)."
+            "Verifique se o georreferenciamento no QGIS foi feito em SIRGAS 2000 / UTM 20S (EPSG:31980)."
         )
 
 
 def ler_gpkg(conteudo: bytes, nome: str, ano: int):
-    """Lê um .gpkg, valida SRC, zona de Manaus, IDs e obrigatoriedade de altura."""
     import geopandas as gpd
 
     with tempfile.TemporaryDirectory() as pasta:
@@ -113,7 +103,6 @@ def ler_gpkg(conteudo: bytes, nome: str, ano: int):
     gdf["det_id"] = ids.astype(int)
     repetidos = sorted(gdf.loc[gdf["det_id"].duplicated(), "det_id"].unique())
 
-    # Altura obrigatória em todos os arquivos e linhas (sem substituição por ano mais recente)
     col_h = _achar_coluna(gdf.columns, COLUNAS_ALTURA)
     if col_h is None:
         raise ErroArquivo(
@@ -152,7 +141,6 @@ def ler_gpkg(conteudo: bytes, nome: str, ano: int):
 
 
 def juntar_e_medir(gdfs):
-    """Junta os anos e calcula a área de cada copa (m²) exclusivamente em EPSG:31980 (Manaus)."""
     import geopandas as gpd
     import pyproj
 
@@ -162,11 +150,6 @@ def juntar_e_medir(gdfs):
 
 
 def gerar_retangulo_entorno(gdf_4326, lado_minimo_m: float = 1100.0) -> dict:
-    """
-    Gera um retângulo em EPSG:31980 centrado nas árvores enfileiradas,
-    com dimensão mínima de 1,1 km (1100 m) para contexto ambiental.
-    Retorna GeoJSON em EPSG:4326.
-    """
     import geopandas as gpd
     from shapely.geometry import box
 
@@ -187,14 +170,7 @@ def gerar_retangulo_entorno(gdf_4326, lado_minimo_m: float = 1100.0) -> dict:
     return json.loads(gdf_retangulo.to_json())
 
 
-# ============================================================
-# TABELAS (pandas)
-# ============================================================
 def montar_tabelas(base: pd.DataFrame) -> dict:
-    """
-    base: uma linha por árvore e ano, com det_id, ano, altura_m, area_copa_m2 (e observacao, se houver).
-    Devolve as tabelas de árvores (por ano), variação de copa, totais por ano, CSVs e avisos.
-    """
     base = base.sort_values(["ano", "det_id"]).reset_index(drop=True)
     if "observacao" not in base:
         base["observacao"] = ""
@@ -225,13 +201,15 @@ def montar_tabelas(base: pd.DataFrame) -> dict:
         if pequenas:
             avisos.append(
                 f"Copa menor que {LIMITE_BASE_M2:g} m² em {a0} (variação indeterminada): "
-                + ", ".join(map(str, pequenas)) + "."
+                + ", ".join(map(str, pequenas))
+                + "."
             )
         ausentes = sorted(variacao.index[ca0.isna() | ca1.isna()])
         if ausentes:
             avisos.append(
                 f"Árvores ausentes no primeiro ({a0}) ou no último ({a1}) ano: "
-                + ", ".join(map(str, ausentes)) + ". A variação delas ficou indeterminada."
+                + ", ".join(map(str, ausentes))
+                + ". A variação delas ficou indeterminada."
             )
 
     variacao["tendencia"] = [
@@ -257,4 +235,88 @@ def montar_tabelas(base: pd.DataFrame) -> dict:
         "anos": anos,
         "arvores": arvores,
         "variacao": variacao,
-        "
+        "totais": totais,
+        "biomassa_ok": biomassa_ok,
+        "avisos": avisos,
+    }
+    resultado["csv_variacao"] = variacao_para_csv(resultado)
+    resultado["csv_biomassa"] = biomassa_para_csv(resultado)
+    return resultado
+
+
+def _pares_de_anos(anos):
+    pares = list(zip(anos[:-1], anos[1:]))
+    if len(anos) > 2:
+        pares.insert(0, (anos[0], anos[-1]))
+    return pares
+
+
+def variacao_para_csv(r: dict) -> pd.DataFrame:
+    anos, v = r["anos"], r["variacao"]
+    h = r["arvores"].pivot(index="det_id", columns="ano", values="altura_m")
+    h.columns = [f"altura_{a}_m" for a in h.columns]
+    df = v[["det_id"]].merge(h, left_on="det_id", right_index=True, how="left")
+    for a in anos:
+        df[f"ca_{a}"] = v[f"ca_{a}"].to_numpy()
+    for y0, y1 in _pares_de_anos(anos):
+        d = df[f"ca_{y1}"] - df[f"ca_{y0}"]
+        df[f"dCA_{y0}_{y1}_m2"] = d
+        df[f"V_{y0}_{y1}_pct"] = d / df[f"ca_{y0}"].where(df[f"ca_{y0}"] > 0) * 100
+    if len(anos) >= 2:
+        df["base_pequena"] = v["base_pequena"]
+    df["tendencia"] = v["tendencia"]
+    df["observacao"] = v["observacao"]
+    return df
+
+
+def biomassa_para_csv(r: dict) -> pd.DataFrame:
+    anos, arv = r["anos"], r["arvores"]
+    df = r["variacao"][["det_id"]].copy()
+    for ano in anos:
+        parte = arv.loc[arv["ano"] == ano, ["det_id", "altura_m", "area_copa_m2", "cd_m", "biomassa_kg"]].rename(
+            columns={
+                "altura_m": f"altura_{ano}_m",
+                "area_copa_m2": f"area_copa_{ano}_m2",
+                "cd_m": f"cd_{ano}_m",
+                "biomassa_kg": f"agb_{ano}_kg",
+            }
+        )
+        df = df.merge(parte, on="det_id", how="left")
+    if len(anos) >= 2:
+        a0, a1 = anos[0], anos[-1]
+        df[f"dAGB_{a0}_{a1}_kg"] = df[f"agb_{a1}_kg"] - df[f"agb_{a0}_kg"]
+        df[f"V_AGB_{a0}_{a1}_pct"] = df[f"dAGB_{a0}_{a1}_kg"] / df[f"agb_{a0}_kg"].where(df[f"agb_{a0}_kg"] > 0) * 100
+    return df
+
+
+def processar(arquivos, df_ambiente: pd.DataFrame | None = None) -> dict:
+    if not arquivos:
+        raise ErroArquivo("Envie pelo menos 1 arquivo .gpkg.")
+    if len(arquivos) > MAX_ARQUIVOS:
+        raise ErroArquivo(f"O limite é de {MAX_ARQUIVOS} arquivos por análise.")
+    anos = [ano for _, _, ano in arquivos]
+    if len(set(anos)) < len(anos):
+        raise ErroArquivo("Dois arquivos estão com o mesmo ano. Cada arquivo precisa de um ano diferente.")
+
+    lidos = [ler_gpkg(conteudo, nome, ano) for nome, conteudo, ano in arquivos]
+    todos, crs_metrico = juntar_e_medir([gdf for gdf, _ in lidos])
+    tabelas = montar_tabelas(pd.DataFrame(todos.drop(columns="geometry")))
+    tabelas["avisos"] = [a for _, avs in lidos for a in avs] + tabelas["avisos"]
+
+    geo = todos[["det_id", "ano", "geometry"]].merge(tabelas["arvores"], on=["det_id", "ano"])
+    for col in ("altura_m", "area_copa_m2", "cd_m", "biomassa_kg", "dCA_m2", "V_pct"):
+        geo[col] = geo[col].round(2)
+    gj = json.loads(geo.to_json())
+
+    minx, miny, maxx, maxy = todos.total_bounds
+    centro = ((miny + maxy) / 2, (minx + maxx) / 2)
+    retangulo_entorno = gerar_retangulo_entorno(todos, lado_minimo_m=1100.0)
+
+    return {
+        **tabelas,
+        "gj": gj,
+        "centro": centro,
+        "retangulo_entorno": retangulo_entorno,
+        "crs_area": f"{crs_metrico.name} ({CRS_METRICO_FIXO})",
+        "amb": df_ambiente,
+    }
