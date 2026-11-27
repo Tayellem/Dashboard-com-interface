@@ -215,8 +215,8 @@ def aba_upload():
     mes_final_solicitado = st.selectbox(
         "Mês final desejado (janela sempre de Janeiro até este mês, igual para todos os anos)",
         options=list(range(1, 13)),
-        index=ambiente_api.MES_FINAL_PADRAO - 1,
-        format_func=lambda m: f"Até {ambiente_api.NOMES_CURTOS[m]} ({ambiente_api.rotulo_janela(m)})",
+        index=ambienteapi.MES_FINAL_PADRAO - 1,
+        format_func=lambda m: f"Até {ambienteapi.NOMES_CURTOS[m]} ({ambienteapi.rotulo_janela(m)})",
         help=(
             "Se o mês escolhido ainda não estiver disponível em algum ano, o sistema recua automaticamente "
             "para o último mês disponível em comum e aplica a mesma janela a todos os anos."
@@ -231,7 +231,7 @@ def aba_upload():
                 anos_detectados = res_temp["anos"]
                 centro_latlon = res_temp["centro"]
 
-                df_amb, avisos_api, mes_efetivo = ambiente_api.obter_dados_ambientais(
+                df_amb, avisos_api, mes_efetivo = ambienteapi.obter_dados_ambientais(
                     anos_detectados,
                     centro_latlon,
                     res_temp["retangulo_entorno"],
@@ -240,7 +240,7 @@ def aba_upload():
 
                 res_temp["amb"] = df_amb
                 res_temp["mes_final_efetivo"] = mes_efetivo
-                res_temp["janela_label"] = ambiente_api.rotulo_janela(mes_efetivo)
+                res_temp["janela_label"] = ambienteapi.rotulo_janela(mes_efetivo)
                 res_temp["avisos"].extend(avisos_api)
 
                 st.session_state["resultado"] = res_temp
