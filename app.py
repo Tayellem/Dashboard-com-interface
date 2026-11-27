@@ -215,7 +215,7 @@ def aba_upload():
     mes_final_solicitado = st.selectbox(
         "Mês final desejado (janela sempre de Janeiro até este mês, igual para todos os anos)",
         options=list(range(1, 13)),
-        index=ambientea_pi.MES_FINAL_PADRAO - 1,
+        index=ambiente_api.MES_FINAL_PADRAO - 1,
         format_func=lambda m: f"Até {ambiente_api.NOMES_CURTOS[m]} ({ambiente_api.rotulo_janela(m)})",
         help=(
             "Se o mês escolhido ainda não estiver disponível em algum ano, o sistema recua automaticamente "
