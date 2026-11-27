@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 MAX_ARQUIVOS = 5
-CRS_GEOGRAFICO = "EPSG:4326"
+CRS_GEOGRAFICO = "EPSG:31980"
 
 # ============================================================
 # REGRAS DO NOTEBOOK (iguais às usadas no TCC)
