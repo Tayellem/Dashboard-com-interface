@@ -299,4 +299,117 @@ def _consultar_cams_cacheado(
               round(pm10, 2) if pm10 is not None else None,
           )
         except Exception as e:
-          ultimo_
+          ultimo_erro = str(e)
+          falhou_algum_ano = True
+          break
+
+    if not falhou_algum_ano:
+      linhas = [
+          {
+              "Ano": ano,
+              "PM25_ugm3": datasets_por_ano[ano][0],
+              "PM10_ugm3": datasets_por_ano[ano][1],
+          }
+          for ano in anos_ordenados
+      ]
+      return pd.DataFrame(linhas), m_tentativa, None
+
+  return None, None, ultimo_erro
+
+
+def extrair_cams_automatico(
+    anos: list[int],
+    centro_latlon: tuple[float, float],
+    mes_final: int = MES_FINAL_PADRAO,
+) -> tuple[pd.DataFrame | None, int | None, str | None]:
+  """
+    Busca dados atmosféricos do CAMS (EAC4) usando os mesmos meses (01..mes_final)
+    em todos os anos. Se algum ano ainda não tiver o mês final publicado, recua
+    para o último mês disponível em comum entre todos os anos.
+    """
+  if "ads_api" not in st.secrets:
+    return None, None, "Seção [ads_api] não configurada em st.secrets."
+
+  ads_cfg = st.secrets["ads_api"]
+  url = ads_cfg.get("url", "https://ads.atmosphere.copernicus.eu/api")
+  key = ads_cfg.get("key", "")
+  if not key:
+    return None, None, "Chave ausente em st.secrets['ads_api']['key']."
+
+  try:
+    lat, lon = centro_latlon
+    anos_tuple = tuple(sorted(int(a) for a in anos))
+    return _consultar_cams_cacheado(
+        anos_tuple, float(lat), float(lon), int(mes_final), str(url), str(key)
+    )
+  except Exception as e:
+    return None, None, str(e)
+
+
+def obter_dados_ambientais(
+    anos: list[int],
+    centro_latlon: tuple[float, float],
+    retangulo_geojson: dict,
+    mes_final_solicitado: int = MES_FINAL_PADRAO,
+) -> tuple[pd.DataFrame | None, list[str], int]:
+  """
+    Consulta GEE e CAMS até mes_final_solicitado. Se algum mês ainda não estiver
+    disponível em algum dos anos, aplica automaticamente o último mês disponível
+    em comum a todos os anos e gera um aviso claro.
+    """
+  avisos: list[str] = []
+  df_gee = None
+  mes_gee = mes_final_solicitado
+
+  if inicializar_gee():
+    try:
+      df_gee, mes_gee = extrair_gee_automatico(
+          anos, retangulo_geojson, mes_final_solicitado=mes_final_solicitado
+      )
+      if mes_gee < mes_final_solicitado:
+        avisos.append(
+            f"O mês final solicitado ({NOMES_CURTOS[mes_final_solicitado]}) ainda"
+            " não estava disponível em todos os anos. A janela foi ajustada"
+            f" automaticamente para **{rotulo_janela(mes_gee)}** em todos os"
+            " anos para manter a comparação justa."
+        )
+    except Exception as e:
+      avisos.append(
+          f"Aviso GEE: não foi possível atualizar os dados via API ({e})."
+      )
+  else:
+    avisos.append(
+        "API do Google Earth Engine não autenticada em `st.secrets`."
+    )
+
+  df_cams, mes_cams, cams_err = extrair_cams_automatico(
+      anos, centro_latlon, mes_final=mes_gee
+  )
+  if df_cams is None:
+    detalhe = f" ({cams_err})" if cams_err else ""
+    avisos.append(
+        "API do CAMS (Copernicus ADS) não configurada ou indisponível para o"
+        f" período{detalhe}."
+    )
+  elif mes_cams is not None and mes_cams < mes_gee:
+    mes_gee = mes_cams
+    if df_gee is not None and not df_gee.empty:
+      df_gee, mes_gee = extrair_gee_automatico(
+          anos, retangulo_geojson, mes_final_solicitado=mes_cams
+      )
+    avisos.append(
+        "O CAMS dispunha de dados apenas até"
+        f" **{NOMES_CURTOS[mes_cams]}** em todos os anos; a janela comum foi"
+        f" alinhada em **{rotulo_janela(mes_cams)}**."
+    )
+
+  if df_gee is not None and df_cams is not None:
+    df_final = df_gee.merge(df_cams, on="Ano", how="left")
+  elif df_gee is not None:
+    df_final = df_gee
+  elif df_cams is not None:
+    df_final = df_cams
+  else:
+    df_final = None
+
+  return df_final, avisos, mes_gee
