@@ -9,7 +9,7 @@ from branca.colormap import LinearColormap
 from folium.plugins import Fullscreen, MiniMap
 from streamlit_folium import st_folium
 
-import ambienteapi
+import ambiente_api
 import pipeline
 
 st.set_page_config(page_title="Árvores urbanas | TCC", page_icon="🌳", layout="wide")
