@@ -9,6 +9,4 @@ geopandas>=0.14
 pyproj
 shapely
 earthengine-api
-cdsapi
-xarray
 netCDF4
