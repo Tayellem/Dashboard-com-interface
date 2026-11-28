@@ -1,6 +1,6 @@
 """
 ambiente_api.py: extração automatizada de indicadores ambientais (Google Earth Engine)
-e qualidade do ar (CAMS / Copernicus ADS) para o retângulo de ~1,1 km centrado nas árvores.
+e qualidade do ar (Open-Meteo Air Quality / CAMS) para o retângulo de ~1,1 km centrado nas árvores.
 Aplica automaticamente o último mês disponível em comum a todos os anos analisados.
 """
 
@@ -8,11 +8,10 @@ from __future__ import annotations
 
 import calendar
 import json
-import tempfile
 from datetime import date
-from pathlib import Path
 
 import pandas as pd
+import requests
 import streamlit as st
 
 MES_FINAL_PADRAO = 9  # Setembro como sugestão inicial padrão
@@ -237,81 +236,84 @@ def extrair_gee_automatico(
 
 
 @st.cache_data(show_spinner=False)
-def _consultar_cams_cacheado(
+def _consultar_open_meteo_cacheado(
     anos_tuple: tuple[int, ...],
     lat: float,
     lon: float,
     mes_final: int,
-    ads_url: str,
-    ads_key: str,
 ) -> tuple[pd.DataFrame | None, int | None, str | None]:
-  import cdsapi
-  import xarray as xr
-
-  client = cdsapi.Client(url=ads_url, key=ads_key, quiet=True)
   anos_ordenados = sorted(int(a) for a in anos_tuple)
-  area = [lat + 0.1, lon - 0.1, lat - 0.1, lon + 0.1]
   ultimo_erro: str | None = None
 
   for m_tentativa in range(int(mes_final), 0, -1):
-    datasets_por_ano: dict[int, tuple[float | None, float | None]] = {}
+    linhas = []
     falhou_algum_ano = False
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-      for ano in anos_ordenados:
-        _, _, meses_ano = _intervalo_ano_mes(ano, m_tentativa)
-        arquivo_nc = Path(tmpdir) / f"cams_{ano}_{m_tentativa}.nc"
-        try:
-          client.retrieve(
-              "cams-global-reanalysis-eac4-monthly",
-              {
-                  "format": "netcdf",
-                  "variable": [
-                      "particulate_matter_2.5um",
-                      "particulate_matter_10um",
-                      "nitrogen_dioxide",
-                      "ozone",
-                  ],
-                  "year": str(ano),
-                  "month": meses_ano,
-                  "product_type": "monthly_mean",
-                  "area": area,
-              },
-              str(arquivo_nc),
-          )
-          ds = xr.open_dataset(arquivo_nc)
-          try:
-            pm25 = (
-                float(ds["pm2p5"].mean().values) * 1e9
-                if "pm2p5" in ds
-                else None
-            )
-            pm10 = (
-                float(ds["pm10"].mean().values) * 1e9
-                if "pm10" in ds
-                else None
-            )
-          finally:
-            ds.close()
+    for ano in anos_ordenados:
+      ini, fim, _ = _intervalo_ano_mes(ano, m_tentativa)
+      try:
+        resp = requests.get(
+            "https://air-quality-api.open-meteo.com/v1/air-quality",
+            params={
+                "latitude": lat,
+                "longitude": lon,
+                "hourly": "pm2_5,pm10",
+                "start_date": ini,
+                "end_date": fim,
+                "timezone": "America/Manaus",
+            },
+            timeout=30,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        hourly = payload.get("hourly") or {}
+        tempos = hourly.get("time") or []
+        pm25_vals = hourly.get("pm2_5") or []
+        pm10_vals = hourly.get("pm10") or []
 
-          datasets_por_ano[ano] = (
-              round(pm25, 2) if pm25 is not None else None,
-              round(pm10, 2) if pm10 is not None else None,
-          )
-        except Exception as e:
-          ultimo_erro = str(e)
+        if not tempos:
           falhou_algum_ano = True
+          ultimo_erro = (
+              f"Sem registros horários retornados para {ano} ({ini} a {fim})."
+          )
           break
 
-    if not falhou_algum_ano:
-      linhas = [
-          {
-              "Ano": ano,
-              "PM25_ugm3": datasets_por_ano[ano][0],
-              "PM10_ugm3": datasets_por_ano[ano][1],
-          }
-          for ano in anos_ordenados
-      ]
+        df_h = pd.DataFrame({
+            "time": pd.to_datetime(tempos, errors="coerce"),
+            "pm2_5": pd.to_numeric(pm25_vals, errors="coerce"),
+            "pm10": pd.to_numeric(pm10_vals, errors="coerce"),
+        })
+        df_h = df_h[df_h["time"] <= pd.Timestamp(f"{fim} 23:59:59")]
+
+        if df_h.empty or (
+            df_h["pm2_5"].isna().all() and df_h["pm10"].isna().all()
+        ):
+          falhou_algum_ano = True
+          ultimo_erro = f"Valores nulos para {ano} ({ini} a {fim})."
+          break
+
+        pm25_med = (
+            round(float(df_h["pm2_5"].mean()), 2)
+            if df_h["pm2_5"].notna().any()
+            else None
+        )
+        pm10_med = (
+            round(float(df_h["pm10"].mean()), 2)
+            if df_h["pm10"].notna().any()
+            else None
+        )
+
+        linhas.append({
+            "Ano": ano,
+            "PM25_ugm3": pm25_med,
+            "PM10_ugm3": pm10_med,
+        })
+      except Exception as e:
+        ultimo_erro = str(e)
+        falhou_algum_ano = True
+        break
+
+    if not falhou_algum_ano and linhas:
       return pd.DataFrame(linhas), m_tentativa, None
 
   return None, None, ultimo_erro
@@ -323,24 +325,14 @@ def extrair_cams_automatico(
     mes_final: int = MES_FINAL_PADRAO,
 ) -> tuple[pd.DataFrame | None, int | None, str | None]:
   """
-    Busca dados atmosféricos do CAMS (EAC4) usando os mesmos meses (01..mes_final)
-    em todos os anos. Se algum ano ainda não tiver o mês final publicado, recua
-    para o último mês disponível em comum entre todos os anos.
+    Busca médias de PM2.5 e PM10 via Open-Meteo Air Quality API (baseado nos modelos
+    atmosféricos CAMS/ECMWF) usando a mesma janela (Jan..mes_final) em todos os anos.
     """
-  if "ads_api" not in st.secrets:
-    return None, None, "Seção [ads_api] não configurada em st.secrets."
-
-  ads_cfg = st.secrets["ads_api"]
-  url = ads_cfg.get("url", "https://ads.atmosphere.copernicus.eu/api")
-  key = ads_cfg.get("key", "")
-  if not key:
-    return None, None, "Chave ausente em st.secrets['ads_api']['key']."
-
   try:
     lat, lon = centro_latlon
     anos_tuple = tuple(sorted(int(a) for a in anos))
-    return _consultar_cams_cacheado(
-        anos_tuple, float(lat), float(lon), int(mes_final), str(url), str(key)
+    return _consultar_open_meteo_cacheado(
+        anos_tuple, float(lat), float(lon), int(mes_final)
     )
   except Exception as e:
     return None, None, str(e)
@@ -353,7 +345,7 @@ def obter_dados_ambientais(
     mes_final_solicitado: int = MES_FINAL_PADRAO,
 ) -> tuple[pd.DataFrame | None, list[str], int]:
   """
-    Consulta GEE e CAMS até mes_final_solicitado. Se algum mês ainda não estiver
+    Consulta GEE e Open-Meteo Air Quality até mes_final_solicitado. Se algum mês ainda não estiver
     disponível em algum dos anos, aplica automaticamente o último mês disponível
     em comum a todos os anos e gera um aviso claro.
     """
@@ -388,7 +380,7 @@ def obter_dados_ambientais(
   if df_cams is None:
     detalhe = f" ({cams_err})" if cams_err else ""
     avisos.append(
-        "API do CAMS (Copernicus ADS) não configurada ou indisponível para o"
+        "API de qualidade do ar (Open-Meteo / CAMS) indisponível para o"
         f" período{detalhe}."
     )
   elif mes_cams is not None and mes_cams < mes_gee:
@@ -398,7 +390,7 @@ def obter_dados_ambientais(
           anos, retangulo_geojson, mes_final_solicitado=mes_cams
       )
     avisos.append(
-        "O CAMS dispunha de dados apenas até"
+        "Os dados de qualidade do ar estavam disponíveis apenas até"
         f" **{NOMES_CURTOS[mes_cams]}** em todos os anos; a janela comum foi"
         f" alinhada em **{rotulo_janela(mes_cams)}**."
     )
