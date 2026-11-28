@@ -10,3 +10,4 @@ pyproj
 shapely
 earthengine-api
 netCDF4
+requests
