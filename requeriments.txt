@@ -1,0 +1,13 @@
+streamlit
+pandas
+numpy
+plotly
+folium
+streamlit-folium
+branca
+geopandas>=0.14
+pyproj
+shapely
+earthengine-api
+netCDF4
+requests
