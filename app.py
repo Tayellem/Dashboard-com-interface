@@ -15,7 +15,7 @@ import pipeline
 st.set_page_config(page_title="Árvores urbanas | TCC", page_icon="🌳", layout="wide")
 
 # ============================================================
-# TEXTOS EXPLICATIVOS POR ABA (edite aqui os textos finais do TCC)
+# TEXTOS EXPLICATIVOS POR ABA 
 # ============================================================
 TEXTOS = {
     "geral": (
