@@ -39,7 +39,7 @@ TEXTOS = {
         "**Indicadores ambientais e qualidade do ar (entorno retangular de ~1,1 km):**\n\n"
         "- **NDVI e EVI (Sentinel-2):** índices de vigor vegetativo no entorno urbano, calculados na mesma janela mensal para todos os anos.\n"
         "- **Precipitação (CHIRPS) e Temperatura de Superfície (MODIS LST):** contexto climático local.\n"
-        "- **CAMS (Copernicus):** concentrações médias de material particulado (PM2.5 e PM10) na região."
+        "- **CAMS / Copernicus via Open-Meteo:** concentrações médias de material particulado (PM2.5 e PM10) na região, extraídas da base CAMS por meio da API do Open-Meteo."
     ),
     "associacao": (
         "**Análise comparativa (escala normalizada, ano inicial = 100):**\n\n"
@@ -51,7 +51,7 @@ TEXTOS = {
         "- **Segmentação e Georreferenciamento:** QGIS em SIRGAS 2000 / UTM zone 20S (`EPSG:31980`), restrito ao município de Manaus-AM.\n"
         "- **Equação Alométrica:** Jucker et al. (2017), Eq. 7 para angiospermas.\n"
         "- **Sensoriamento Remoto (Google Earth Engine API):** Sentinel-2 SR Harmonized (NDVI/EVI), CHIRPS Daily (precipitação) e MODIS MOD11A1 (LST).\n"
-        "- **Qualidade do Ar (Copernicus ADS API):** CAMS Global Reanalysis (EAC4)."
+        "- **Qualidade do Ar (CAMS / Copernicus via Open-Meteo):** dados atmosféricos da base CAMS (Copernicus) extraídos pelo Open-Meteo."
     ),
 }
 
@@ -185,7 +185,7 @@ def aba_upload():
 4. A coluna **ID** deve conter números inteiros, mantendo a **mesma numeração para a mesma árvore** em todos os anos.
 5. **Altura obrigatória:** preencha a coluna **`altura`** (em metros) para **todas as árvores em todos os arquivos**. Arquivos com alturas ausentes ou zeradas serão recusados.
 6. Opcional: coluna **`observacao`** com ressalvas por árvore (ex.: "poda drástica").
-7. Ao clicar em **Processar análise**, o sistema gerará um retângulo de entorno de ~1,1 km centrado nas árvores e buscará **automaticamente** os indicadores ambientais (Google Earth Engine) e atmosféricos (CAMS/Copernicus).
+7. Ao clicar em **Processar análise**, o sistema gerará um retângulo de entorno de ~1,1 km centrado nas árvores e buscará **automaticamente** os indicadores ambientais (Google Earth Engine) e atmosféricos do **CAMS/Copernicus via Open-Meteo**.
             """
         )
 
@@ -226,7 +226,7 @@ def aba_upload():
     if pronto and st.button("Processar análise", type="primary"):
         terminou = False
         try:
-            with st.spinner("Validando polígonos, calculando biomassa e consultando APIs (GEE e CAMS)..."):
+            with st.spinner("Validando polígonos, calculando biomassa e consultando APIs (GEE e Open-Meteo/CAMS)..."):
                 res_temp = pipeline.processar(lista, df_ambiente=None)
                 anos_detectados = res_temp["anos"]
                 centro_latlon = res_temp["centro"]
@@ -305,7 +305,7 @@ def aba_geral():
         for col, rotulo, formato, cor in (
             ("Temperatura_C", f"Temp. sup. ({janela})", "{:.1f} °C", "inverse"),
             ("Precipitacao_mm", f"Precip. ({janela})", "{:,.0f} mm", "normal"),
-            ("PM25_ugm3", f"PM2.5 ({janela})", "{:.1f} µg/m³", "inverse"),
+            ("PM25_ugm3", f"PM2.5 CAMS/Open-Meteo ({janela})", "{:.1f} µg/m³", "inverse"),
         ):
             val = valor_no_ano(res, col, a1)
             if pd.notna(val):
@@ -384,7 +384,7 @@ def construir_mapa():
     if R.get("retangulo_entorno"):
         folium.GeoJson(
             R["retangulo_entorno"],
-            name="Área de entorno GEE/CAMS (retângulo ≈1,1 km)",
+            name="Área de entorno GEE / CAMS (Open-Meteo, retângulo ≈1,1 km)",
             style_function=lambda f: {"fill": False, "color": "#E63946", "weight": 2.5, "dashArray": "8"},
         ).add_to(m)
 
@@ -548,12 +548,15 @@ def aba_arvores():
 
 
 # ============================================================
-# ABA: AMBIENTE (GEE + CAMS Automático)
+# ABA: AMBIENTE (GEE + CAMS via Open-Meteo Automático)
 # ============================================================
 def aba_ambiente():
     explicacao("ambiente")
     if amb is None or amb.empty:
-        st.warning("Não foi possível obter os dados ambientais automaticamente. Verifique as credenciais do GEE/CAMS.")
+        st.warning(
+            "Não foi possível obter os dados ambientais automaticamente. "
+            "Verifique as credenciais do GEE e a conexão com o Open-Meteo (CAMS/Copernicus)."
+        )
         return
 
     janela = R.get("janela_label", "Jan–Set")
@@ -607,7 +610,7 @@ def aba_ambiente():
                 color="Poluente",
                 barmode="group",
                 text_auto=".1f",
-                title=f"Qualidade do Ar - CAMS (µg/m³, {janela})",
+                title=f"Qualidade do Ar - CAMS / Copernicus via Open-Meteo (µg/m³, {janela})",
                 color_discrete_sequence=[PALETA[2], PALETA[3]],
             )
         )
@@ -616,8 +619,11 @@ def aba_ambiente():
     for i, fig in enumerate(graficos):
         colunas[i % 2].plotly_chart(estilizar(fig), use_container_width=True)
 
-    st.caption(f"Médias do entorno retangular de ≈1,1 km centrado nas árvores (recorte {janela} igual em todos os anos).")
-    st.subheader("Tabela consolidada (Earth Engine + CAMS)")
+    st.caption(
+        f"Médias do entorno retangular de ≈1,1 km centrado nas árvores (recorte {janela} igual em todos os anos; "
+        "dados CAMS/Copernicus extraídos via Open-Meteo)."
+    )
+    st.subheader("Tabela consolidada (Earth Engine + CAMS via Open-Meteo)")
     st.dataframe(amb.round(3), use_container_width=True, hide_index=True)
     st.download_button(
         "Baixar dados ambientais e atmosféricos (CSV)",
@@ -643,8 +649,8 @@ def aba_associacao():
         "NDVI_Medio": "NDVI",
         "Precipitacao_mm": "Precipitação",
         "Temperatura_C": "Temp. superfície",
-        "PM25_ugm3": "PM2.5 (CAMS)",
-        "PM10_ugm3": "PM10 (CAMS)",
+        "PM25_ugm3": "PM2.5 (CAMS / Open-Meteo)",
+        "PM10_ugm3": "PM10 (CAMS / Open-Meteo)",
     }
     cols = {k: v for k, v in rotulos.items() if k in res and pd.notna(res[k].iloc[0]) and res[k].iloc[0] != 0}
 
@@ -687,11 +693,14 @@ def aba_associacao():
     st.subheader("Qualidade do ar e correlação")
     if any(c in res.columns and res[c].notna().any() for c in ("PM25_ugm3", "PM10_ugm3")):
         st.info(
-            "Os dados de material particulado do CAMS foram integrados à série acima. "
+            "Os dados de material particulado do CAMS (Copernicus) extraídos pelo Open-Meteo foram integrados à série acima. "
             "Com séries temporais mais longas (5+ anos), é possível habilitar a regressão linear multivariada nesta seção."
         )
     else:
-        st.info("Espaço reservado para os indicadores atmosféricos do CAMS e análise de regressão linear.")
+        st.info(
+            "Espaço reservado para os indicadores atmosféricos do CAMS (Copernicus via Open-Meteo) "
+            "e análise de regressão linear."
+        )
 
 
 # ============================================================
